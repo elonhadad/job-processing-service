@@ -1,0 +1,29 @@
+name: Job Dependencies Lab
+
+on:
+  workflow_dispatch:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Simulate lint
+        run: |
+          echo "Lint started"
+          sleep 15
+          echo "Lint passed"
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Simulate test failure
+        run: |
+          echo "Tests started"
+          exit 1
+
+  build:
+    needs: [lint, test]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Simulate build
+        run: echo "Build started"
