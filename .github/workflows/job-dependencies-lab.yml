@@ -28,3 +28,16 @@ jobs:
     steps:
       - name: Simulate build
         run: echo "Build started"
+
+  report:
+    needs: [lint, test]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Show job results
+        env:
+          LINT_RESULT: ${{ needs.lint.result }}
+          TEST_RESULT: ${{ needs.test.result }}
+        run: |
+          echo "Lint result: $LINT_RESULT"
+          echo "Test result: $TEST_RESULT"
