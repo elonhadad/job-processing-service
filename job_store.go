@@ -1,0 +1,164 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"sync"
+)
+
+const (
+	StatusPending = "pending"
+	StatusDone    = "done"
+)
+
+var (
+	ErrEmptyID            = errors.New("Job ID is required")
+	ErrEmptyTitle         = errors.New("Job Title is required")
+	ErrDuplicateJob       = errors.New("Job already exist")
+	ErrJobNotFound        = errors.New("Job not found")
+	ErrCannotComplete     = errors.New("Job status cannot complete")
+	ErrUnrecognizedStatus = errors.New("Invalid status")
+)
+
+type JobStore struct {
+	mu   sync.Mutex
+	jobs map[string]*Job
+}
+
+func NewJobStore() *JobStore {
+	return &JobStore{
+		jobs: make(map[string]*Job),
+	}
+}
+
+func (s *JobStore) Add(ctx context.Context, id string, title string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if id == "" {
+		return ErrEmptyID
+	}
+
+	if title == "" {
+		return ErrEmptyTitle
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, exist := s.jobs[id]; exist {
+		return fmt.Errorf("job %v: %w", id, ErrDuplicateJob)
+	}
+
+	job := &Job{ID: id, Title: title, Status: StatusPending}
+	s.jobs[id] = job
+	return nil
+}
+
+func (s *JobStore) Find(ctx context.Context, id string) (Job, error) {
+	if err := ctx.Err(); err != nil {
+		return Job{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if job, ok := s.jobs[id]; ok {
+		copiedTags := make([]string, len(job.Tags))
+		copy(copiedTags, job.Tags)
+		copiedJob := *job
+		copiedJob.Tags = copiedTags
+
+		return copiedJob, nil
+	}
+	return Job{}, ErrJobNotFound
+}
+
+func (s *JobStore) Complete(ctx context.Context, id string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	job, exists := s.jobs[id]
+	defer s.mu.Unlock()
+
+	if !exists {
+		return ErrJobNotFound
+	}
+
+	if job.Status != StatusPending && job.Status != StatusDone {
+		return ErrUnrecognizedStatus
+	}
+
+	job.Status = StatusDone
+
+	return nil
+}
+
+func (s *JobStore) AddFromFile(id, path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("file in %q: %w", path, err)
+	}
+
+	defer f.Close()
+
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return fmt.Errorf("read file %q: %w", path, err)
+	}
+
+	err = s.Add(context.Background(), id, string(data))
+	if err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func (s *JobStore) MostCommonTag() (string, int, bool) {
+	count := make(map[string]int)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, val := range s.jobs {
+		for _, tag := range val.Tags {
+			count[tag]++
+		}
+	}
+
+	if len(count) == 0 {
+		return "", 0, false
+	}
+
+	mostcommon := 0
+	mosttag := ""
+	for key, val := range count {
+		if val > mostcommon {
+			mostcommon = val
+			mosttag = key
+		}
+		if val == mostcommon {
+			if key < mosttag {
+				mosttag = key
+			}
+		}
+
+	}
+	return mosttag, mostcommon, true
+}
+
+func (s *JobStore) SetTags(id string, tags []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	job, exists := s.jobs[id]
+
+	if !exists {
+		return ErrJobNotFound
+	}
+
+	tagsCopy := make([]string, len(tags))
+	copy(tagsCopy, tags)
+
+	job.Tags = tagsCopy
+	return nil
+}
