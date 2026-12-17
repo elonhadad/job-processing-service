@@ -13,6 +13,8 @@ spec:
       labels:
         app: job-service
     spec:
+      serviceAccountName: job-service
+      automountServiceAccountToken: false
       terminationGracePeriodSeconds: 45
       containers:
         - name: job-service
@@ -88,5 +90,5 @@ data:
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: my-serviceaccount
+  name: job-service
   namespace: job-service
