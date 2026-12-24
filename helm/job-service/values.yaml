@@ -1,4 +1,27 @@
+replicaCount: 3
+
+image:
+  repository: job-service
+  tag: dc949e2
+  pullPolicy: IfNotPresent
+
 service:
   type: ClusterIP
   port: 8080
   targetPort: 8080
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+database:
+  existingSecret: postgres-auth
+  secretKey: DATABASE_URL
+
+config:
+  httpAddr: ":8080"
+  shutdownTimeout: "20s"
