@@ -1,16 +1,25 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 )
 
-func newRouter(processor *JobProcessor) http.Handler {
+type DatabasePinger interface {
+	PingContext(ctx context.Context) error
+}
+
+func newRouter(processor *JobProcessor, pinger DatabasePinger) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", healthHandler)
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		readinessHandler(w, r, pinger)
+	})
 	mux.HandleFunc("GET /jobs/{id}", func(w http.ResponseWriter, r *http.Request) {
 		jobHandler(w, r, processor)
 	})
@@ -111,6 +120,19 @@ func jobHandler(w http.ResponseWriter, r *http.Request, processor *JobProcessor)
 }
 
 func healthHandler(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusOK)
+	fmt.Fprint(w, "OK")
+}
+
+func readinessHandler(w http.ResponseWriter, r *http.Request, pinger DatabasePinger) {
+	ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+	defer cancel()
+
+	if err := pinger.PingContext(ctx); err != nil {
+		http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
+		return
+	}
+
 	w.WriteHeader(http.StatusOK)
 	fmt.Fprint(w, "OK")
 }

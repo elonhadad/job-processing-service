@@ -44,8 +44,8 @@ func main() {
 	processor := NewJobProcessor(repo)
 
 	server := &http.Server{
-		Addr:              ":8080",
-		Handler:           newRouter(processor),
+		Addr:              getEnvOrDefault("HTTP_ADDR", ":8080"),
+		Handler:           newRouter(processor, db),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -74,7 +74,7 @@ func main() {
 
 	shutdownCtx, cancel := context.WithTimeout(
 		context.Background(),
-		10*time.Second,
+		getDurationOrDefault("SHUTDOWN_TIMEOUT", 10*time.Second),
 	)
 	defer cancel()
 
