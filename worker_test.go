@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"sync"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -38,7 +39,7 @@ var _ = Describe("Worker", func() {
 		fakeRunner := fakeJobRunner{
 			err: ErrCannotComplete,
 		}
-		
+
 		jobs := make(chan string, 3)
 
 		jobs <- "job-1"
@@ -54,14 +55,48 @@ var _ = Describe("Worker", func() {
 
 	})
 
+	It("processes all jobs using multiple workers", func() {
+		fakeRunner := fakeJobRunner{}
+		jobs := make(chan string, 5)
+
+		jobs <- "job-1"
+		jobs <- "job-2"
+		jobs <- "job-3"
+		jobs <- "job-4"
+		jobs <- "job-5"
+
+		close(jobs)
+		err := runWorkerPool(context.Background(), jobs, &fakeRunner, 3)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(fakeRunner.processedIDs).To(ConsistOf(
+			"job-1",
+			"job-2",
+			"job-3",
+			"job-4",
+			"job-5",
+		))
+
+	})
+
+	It("rejects an invalid worker count", func() {
+		fakeRunner := fakeJobRunner{}
+		jobs := make(chan string, 3)
+		err := runWorkerPool(context.Background(), jobs, &fakeRunner, 0)
+		Expect(err).To(HaveOccurred())
+		Expect(err).To(MatchError("invalid worker count"))
+	})
+
 })
 
 type fakeJobRunner struct {
+	mu           sync.Mutex
 	processedIDs []string
 	err          error
 }
 
 func (f *fakeJobRunner) Process(ctx context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.processedIDs = append(f.processedIDs, id)
 	return f.err
 }

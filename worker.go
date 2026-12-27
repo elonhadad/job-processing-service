@@ -1,6 +1,10 @@
 package main
 
-import "context"
+import (
+	"context"
+	"fmt"
+	"sync"
+)
 
 type JobRunner interface {
 	Process(ctx context.Context, id string) error
@@ -21,4 +25,35 @@ func runWorker(ctx context.Context, jobs <-chan string, runner JobRunner) error 
 			return ctx.Err()
 		}
 	}
+}
+
+func runWorkerPool(ctx context.Context, jobs <-chan string, runner JobRunner, workerCount int) error {
+	if workerCount < 1 {
+		return fmt.Errorf("invalid worker count")
+	}
+
+	var wg sync.WaitGroup
+	errs := make(chan error, workerCount)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	for i := 0; i < workerCount; i++ {
+		wg.Add(1)
+
+		go func() {
+			defer wg.Done()
+			if err := runWorker(ctx, jobs, runner); err != nil {
+				errs <- err
+				cancel()
+			}
+		}()
+	}
+
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		return err
+	}
+	return nil
 }
