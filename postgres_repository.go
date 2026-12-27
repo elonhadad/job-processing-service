@@ -97,3 +97,29 @@ func (repo *PostgresRepository) Complete(ctx context.Context, id string) error {
 
 	return nil
 }
+
+func (repo *PostgresRepository) Claim(ctx context.Context, id string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+
+	if id == "" {
+		return false, ErrEmptyID
+	}
+
+	result, err := repo.db.ExecContext(
+		ctx,
+		"UPDATE jobs SET status = 'processing' WHERE id = $1 AND status = 'pending'",
+		id,
+	)
+	if err != nil {
+		return false, fmt.Errorf("claim job %q: %w", id, err)
+	}
+
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("check affected rows for job %q: %w", id, err)
+	}
+
+	return affected == 1, nil
+}
