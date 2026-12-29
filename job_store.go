@@ -15,12 +15,14 @@ const (
 )
 
 var (
-	ErrEmptyID            = errors.New("Job ID is required")
-	ErrEmptyTitle         = errors.New("Job Title is required")
-	ErrDuplicateJob       = errors.New("Job already exist")
-	ErrJobNotFound        = errors.New("Job not found")
-	ErrCannotComplete     = errors.New("Job status cannot complete")
-	ErrUnrecognizedStatus = errors.New("Invalid status")
+	ErrEmptyID              = errors.New("Job ID is required")
+	ErrEmptyTitle           = errors.New("Job Title is required")
+	ErrDuplicateJob         = errors.New("Job already exist")
+	ErrJobNotFound          = errors.New("Job not found")
+	ErrCannotComplete       = errors.New("Job status cannot complete")
+	ErrEmptyClaimToken      = errors.New("Claim token is required")
+	ErrInvalidLeaseDuration = errors.New("Invalid lease duration")
+	ErrUnrecognizedStatus   = errors.New("Invalid status")
 )
 
 type JobStore struct {
