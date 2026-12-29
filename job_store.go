@@ -7,11 +7,13 @@ import (
 	"io"
 	"os"
 	"sync"
+	"time"
 )
 
 const (
-	StatusPending = "pending"
-	StatusDone    = "done"
+	StatusPending    = "pending"
+	StatusProcessing = "processing"
+	StatusDone       = "done"
 )
 
 var (
@@ -95,6 +97,87 @@ func (s *JobStore) Complete(ctx context.Context, id string) error {
 	job.Status = StatusDone
 
 	return nil
+}
+
+func (s *JobStore) Claim(ctx context.Context, id string, claimToken string, leaseDuration time.Duration) (bool, error) {
+	if claimToken == "" {
+		return false, ErrEmptyClaimToken
+	}
+
+	if leaseDuration < time.Millisecond {
+		return false, ErrInvalidLeaseDuration
+	}
+
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+
+	if id == "" {
+		return false, ErrEmptyID
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if job, ok := s.jobs[id]; ok {
+		now := time.Now()
+		expiresAt := now.Add(leaseDuration)
+
+		isPending := job.Status == StatusPending
+
+		isExpired := job.Status == StatusProcessing &&
+			!job.leaseExpiresAt.IsZero() &&
+			!job.leaseExpiresAt.After(now)
+
+		if isPending || isExpired {
+			job.claimToken = claimToken
+			job.Status = StatusProcessing
+			job.leaseExpiresAt = expiresAt
+			return true, nil
+
+		}
+	}
+
+	return false, nil
+}
+
+func (s *JobStore) CompleteClaim(ctx context.Context, id string, claimToken string) (bool, error) {
+	if claimToken == "" {
+		return false, ErrEmptyClaimToken
+	}
+
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+
+	if id == "" {
+		return false, ErrEmptyID
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	job, exists := s.jobs[id]
+	if !exists {
+		return false, nil
+	}
+
+	if job.Status != StatusProcessing {
+		return false, nil
+	}
+
+	if job.claimToken != claimToken {
+		return false, nil
+	}
+
+	if !job.leaseExpiresAt.After(time.Now()) {
+		return false, nil
+	}
+
+	job.Status = StatusDone
+	job.claimToken = ""
+	job.leaseExpiresAt = time.Time{}
+
+	return true, nil
 }
 
 func (s *JobStore) AddFromFile(id, path string) error {

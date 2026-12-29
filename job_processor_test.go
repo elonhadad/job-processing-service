@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -145,11 +146,17 @@ var _ = Describe("JobProcessor", func() {
 })
 
 type FakeRepository struct {
-	job           Job
-	findErr       error
-	completeErr   error
-	completeCalls int
-	findCalls     int
+	job                Job
+	findErr            error
+	findCalls          int
+	completeErr        error
+	completeCalls      int
+	claimOK            bool
+	claimErr           error
+	claimCalls         int
+	completeClaimOK    bool
+	completeClaimErr   error
+	completeClaimCalls int
 }
 
 func (f *FakeRepository) Find(ctx context.Context, id string) (Job, error) {
@@ -162,6 +169,16 @@ func (f *FakeRepository) Complete(ctx context.Context, id string) error {
 	return f.completeErr
 }
 
-func (f *FakeRepository) Add (ctx context.Context, id string, title string) error {
+func (f *FakeRepository) Add(ctx context.Context, id string, title string) error {
 	return nil
+}
+
+func (f *FakeRepository) Claim(ctx context.Context, id string, claimToken string, leaseDuration time.Duration) (bool, error) {
+	f.claimCalls++
+	return f.claimOK, f.claimErr
+}
+
+func (f *FakeRepository) CompleteClaim(ctx context.Context, id string, claimToken string) (bool, error) {
+	f.completeClaimCalls++
+	return f.completeClaimOK, f.completeClaimErr
 }

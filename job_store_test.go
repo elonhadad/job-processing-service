@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -16,6 +17,135 @@ var _ = Describe("JobStore", func() {
 	BeforeEach(func() {
 		store = NewJobStore()
 		ctx = context.Background()
+	})
+	It("claims a pending job successfully", func() {
+		store := NewJobStore()
+		ctx := context.Background()
+
+		Expect(store.Add(ctx, "job-1", "Send email")).To(Succeed())
+
+		claimed, err := store.Claim(ctx, "job-1", "token-1", 30*time.Second)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(claimed).To(BeTrue())
+
+		job, err := store.Find(ctx, "job-1")
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(job.Status).To(Equal(StatusProcessing))
+	})
+
+	It("rejects a second claim while the lease is active", func() {
+		store := NewJobStore()
+		ctx := context.Background()
+
+		Expect(store.Add(ctx, "job-1", "Send email")).To(Succeed())
+
+		claimed, err := store.Claim(ctx, "job-1", "token-1", 30*time.Second)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(claimed).To(BeTrue())
+
+		claimed, err = store.Claim(ctx, "job-1", "token-2", 30*time.Second)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(claimed).To(BeFalse())
+	})
+
+	It("rejects completion with an incorrect claim token", func() {
+		store := NewJobStore()
+		ctx := context.Background()
+
+		Expect(store.Add(ctx, "job-1", "Send email")).To(Succeed())
+
+		claimed, err := store.Claim(ctx, "job-1", "token-1", 30*time.Second)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(claimed).To(BeTrue())
+
+		completed, err := store.CompleteClaim(ctx, "job-1", "token-2")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(completed).To(BeFalse())
+
+		job, err := store.Find(ctx, "job-1")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(job.Status).To(Equal(StatusProcessing))
+	})
+
+	It("completes a job with the correct claim token", func() {
+		store := NewJobStore()
+		ctx := context.Background()
+
+		Expect(store.Add(ctx, "job-1", "Send email")).To(Succeed())
+
+		claimed, err := store.Claim(ctx, "job-1", "token-1", 30*time.Second)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(claimed).To(BeTrue())
+
+		completed, err := store.CompleteClaim(ctx, "job-1", "token-1")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(completed).To(BeTrue())
+
+		job, err := store.Find(ctx, "job-1")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(job.Status).To(Equal(StatusDone))
+		Expect(job.claimToken).To(BeEmpty())
+		Expect(job.leaseExpiresAt.IsZero()).To(BeTrue())
+	})
+
+	It("allows reclaiming an expired job and rejects the previous owner", func() {
+		Expect(store.Add(ctx, "job-1", "Send email")).To(Succeed())
+
+		claimed, err := store.Claim(ctx, "job-1", "token-1", 30*time.Second)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(claimed).To(BeTrue())
+
+		store.mu.Lock()
+		store.jobs["job-1"].leaseExpiresAt = time.Now().Add(-time.Second)
+		store.mu.Unlock()
+
+		completed, err := store.CompleteClaim(ctx, "job-1", "token-1")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(completed).To(BeFalse())
+
+		claimed, err = store.Claim(ctx, "job-1", "token-2", 30*time.Second)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(claimed).To(BeTrue())
+
+		completed, err = store.CompleteClaim(ctx, "job-1", "token-1")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(completed).To(BeFalse())
+
+		completed, err = store.CompleteClaim(ctx, "job-1", "token-2")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(completed).To(BeTrue())
+	})
+
+	It("allows only one concurrent worker to claim a job", func() {
+		Expect(store.Add(ctx, "job-1", "Send email")).To(Succeed())
+
+		type result struct {
+			claimed bool
+			err     error
+		}
+
+		results := make(chan result, 2)
+		start := make(chan struct{})
+
+		for _, token := range []string{"token-1", "token-2"} {
+			go func(token string) {
+				<-start
+
+				claimed, err := store.Claim(ctx, "job-1", token, 30*time.Second)
+				results <- result{claimed: claimed, err: err}
+			}(token)
+		}
+
+		close(start)
+
+		first := <-results
+		second := <-results
+
+		Expect(first.err).NotTo(HaveOccurred())
+		Expect(second.err).NotTo(HaveOccurred())
+		Expect(first.claimed != second.claimed).To(BeTrue())
 	})
 
 	Describe("Add", func() {
@@ -47,7 +177,7 @@ var _ = Describe("JobStore", func() {
 			It("rejects invalid job details with specific errors", func() {
 				err := store.Add(ctx, "", "some title")
 				Expect(err).To(MatchError(ErrEmptyID))
-				err = store.Add(ctx,"my-job", "")
+				err = store.Add(ctx, "my-job", "")
 				Expect(err).To(MatchError(ErrEmptyTitle))
 				job, err := store.Find(ctx, "my-job")
 				Expect(job).To(Equal(Job{}))
@@ -59,7 +189,7 @@ var _ = Describe("JobStore", func() {
 	Describe("Complete", func() {
 		When("a pending job exists", func() {
 			It("marks the job as done and supports repated completion", func() {
-				err := store.Add(ctx,"my-job", "hello-world")
+				err := store.Add(ctx, "my-job", "hello-world")
 				Expect(err).To(BeNil())
 				job, err := store.Find(ctx, "my-job")
 				Expect(err).To(BeNil())
@@ -82,7 +212,7 @@ var _ = Describe("JobStore", func() {
 	Describe("Find", func() {
 		When("a job is returned to the caller", func() {
 			It("does not allow external mutations to affect the stored job", func() {
-				err := store.Add(ctx,"my-job", "testing")
+				err := store.Add(ctx, "my-job", "testing")
 				Expect(err).To(BeNil())
 				job, err := store.Find(ctx, "my-job")
 				Expect(err).To(BeNil())
@@ -91,9 +221,9 @@ var _ = Describe("JobStore", func() {
 				Expect(job.Status).To(Equal(StatusPending))
 			})
 		})
-		When("context is cancel and call find", func ()  {
-			It("return context.canceled", func ()  {
-				err := store.Add(ctx,"my-job", "testing")
+		When("context is cancel and call find", func() {
+			It("return context.canceled", func() {
+				err := store.Add(ctx, "my-job", "testing")
 				Expect(err).To(BeNil())
 				ctxx, cancel := context.WithCancel(ctx)
 				cancel()
@@ -107,7 +237,7 @@ var _ = Describe("JobStore", func() {
 	Describe("Tags", func() {
 		When("copied struct is modified", func() {
 			It("does not affect the stored job's tags", func() {
-				err := store.Add(ctx,"my-job", "testing")
+				err := store.Add(ctx, "my-job", "testing")
 				Expect(err).To(BeNil())
 				store.jobs["my-job"].Tags = []string{"tag1", "tag2"}
 				job, err := store.Find(ctx, "my-job")
@@ -171,7 +301,7 @@ var _ = Describe("JobStore", func() {
 		})
 		When("set tags and change them in the original array", func() {
 			It("validate that the tags didnt changed", func() {
-				err := store.Add(ctx,"my-job", "first job")
+				err := store.Add(ctx, "my-job", "first job")
 				Expect(err).To(BeNil())
 				tags := []string{"one", "two", "three"}
 				err = store.SetTags("my-job", tags)
@@ -184,7 +314,7 @@ var _ = Describe("JobStore", func() {
 	Describe("MostCommonTag", func() {
 		When("there is no tags", func() {
 			It("MostCommonTag return false", func() {
-				err := store.Add(ctx,"my-job", "first job")
+				err := store.Add(ctx, "my-job", "first job")
 				Expect(err).To(BeNil())
 				_, _, exist := store.MostCommonTag()
 				Expect(exist).To(BeFalse())
@@ -192,12 +322,12 @@ var _ = Describe("JobStore", func() {
 		})
 		When("there is winner tag", func() {
 			It("return the winner tag with the most occured", func() {
-				err := store.Add(ctx,"my-job", "first job")
+				err := store.Add(ctx, "my-job", "first job")
 				Expect(err).To(BeNil())
 				tags := []string{"one", "two", "three"}
 				err = store.SetTags("my-job", tags)
 				Expect(err).To(Succeed())
-				err = store.Add(ctx,"my-job-2", "second job")
+				err = store.Add(ctx, "my-job-2", "second job")
 				Expect(err).To(BeNil())
 				tags = []string{"one"}
 				err = store.SetTags("my-job-2", tags)
@@ -210,12 +340,12 @@ var _ = Describe("JobStore", func() {
 		})
 		When("there is a draw", func() {
 			It("return the write tag (alphabetical)", func() {
-				err := store.Add(ctx,"my-job", "first job")
+				err := store.Add(ctx, "my-job", "first job")
 				Expect(err).To(BeNil())
 				tags := []string{"one", "two", "three"}
 				err = store.SetTags("my-job", tags)
 				Expect(err).To(BeNil())
-				err = store.Add(ctx,"my-job-2", "second job")
+				err = store.Add(ctx, "my-job-2", "second job")
 				Expect(err).To(BeNil())
 				tags = []string{"one", "two"}
 				err = store.SetTags("my-job-2", tags)

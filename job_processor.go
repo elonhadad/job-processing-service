@@ -3,12 +3,15 @@ package main
 import (
 	"context"
 	"fmt"
+	"time"
 )
 
 type JobRepository interface {
 	Find(ctx context.Context, id string) (Job, error)
 	Complete(ctx context.Context, id string) error
 	Add(ctx context.Context, id string, title string) error
+	Claim(ctx context.Context, id string, claimToken string, leaseDuration time.Duration) (bool, error)
+	CompleteClaim(ctx context.Context, id string, claimToken string) (bool, error)
 }
 
 type JobProcessor struct {
