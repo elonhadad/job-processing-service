@@ -1,25 +1,28 @@
-package main
+package service
 
 import (
 	"context"
 	"time"
+
+	"example.com/job-processing-service/internal/domain"
+	"example.com/job-processing-service/internal/repository/memory"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
 var _ = Describe("JobProcessor", func() {
-	var fake *FakeRepository
+	var fake *fakeRepository
 	var ctx context.Context
 
 	BeforeEach(func() {
-		fake = &FakeRepository{
-			job: Job{
+		fake = &fakeRepository{
+			job: domain.Job{
 				ID:     "my-job",
-				Status: StatusPending,
+				Status: domain.StatusPending,
 			},
 			findErr:     nil,
-			completeErr: ErrCannotComplete,
+			completeErr: domain.ErrCannotComplete,
 		}
 		ctx = context.Background()
 	})
@@ -28,7 +31,7 @@ var _ = Describe("JobProcessor", func() {
 			It("returns ErrCannotComplete", func() {
 				processor := NewJobProcessor(fake)
 				err := processor.Process(context.Background(), "my-job")
-				Expect(err).To(MatchError(ErrCannotComplete))
+				Expect(err).To(MatchError(domain.ErrCannotComplete))
 				Expect(fake.completeCalls).To(Equal(1))
 			})
 		})
@@ -44,7 +47,7 @@ var _ = Describe("JobProcessor", func() {
 		})
 		When("status is done", func() {
 			It("return nil", func() {
-				fake.job.Status = StatusDone
+				fake.job.Status = domain.StatusDone
 				processor := NewJobProcessor(fake)
 				err := processor.Process(context.Background(), "my-job")
 				Expect(err).To(BeNil())
@@ -54,10 +57,10 @@ var _ = Describe("JobProcessor", func() {
 		})
 		When("job dont exists", func() {
 			It("return ErrJobNotFound", func() {
-				fake.findErr = ErrJobNotFound
+				fake.findErr = domain.ErrJobNotFound
 				processor := NewJobProcessor(fake)
 				err := processor.Process(context.Background(), "my-job-2")
-				Expect(err).To(MatchError(ErrJobNotFound))
+				Expect(err).To(MatchError(domain.ErrJobNotFound))
 				Expect(fake.completeCalls).To(Equal(0))
 
 			})
@@ -68,7 +71,7 @@ var _ = Describe("JobProcessor", func() {
 				processor := NewJobProcessor(fake)
 
 				err := processor.Process(context.Background(), "my-job")
-				Expect(err).To(MatchError(ErrUnrecognizedStatus))
+				Expect(err).To(MatchError(domain.ErrUnrecognizedStatus))
 				Expect(fake.completeCalls).To(Equal(0))
 			})
 		})
@@ -107,7 +110,7 @@ var _ = Describe("JobProcessor", func() {
 	Describe("Process with real JobStore", func() {
 		When("real JobStore with pending status job", func() {
 			It("completes a pending job and remains idempotent", func() {
-				store := NewJobStore()
+				store := memory.New()
 				err := store.Add(ctx, "job", "some title")
 				Expect(err).To(BeNil())
 				process := NewJobProcessor(store)
@@ -115,12 +118,12 @@ var _ = Describe("JobProcessor", func() {
 				Expect(err).To(BeNil())
 				job, err := store.Find(ctx, "job")
 				Expect(err).To(BeNil())
-				Expect(job.Status).To(Equal(StatusDone))
+				Expect(job.Status).To(Equal(domain.StatusDone))
 				err = process.Process(context.Background(), "job")
 				Expect(err).To(BeNil())
 				job, err = store.Find(ctx, "job")
 				Expect(err).To(BeNil())
-				Expect(job.Status).To(Equal(StatusDone))
+				Expect(job.Status).To(Equal(domain.StatusDone))
 			})
 		})
 	})
@@ -129,7 +132,7 @@ var _ = Describe("JobProcessor", func() {
 			It("return context.Canceled", func() {
 				ctx, cancel := context.WithCancel(context.Background())
 				cancel()
-				store := NewJobStore()
+				store := memory.New()
 				err := store.Add(ctx, "job", "some title")
 				Expect(err).To(MatchError(context.Canceled))
 				process := NewJobProcessor(store)
@@ -138,15 +141,15 @@ var _ = Describe("JobProcessor", func() {
 				ctx = context.Background()
 				_, err = store.Find(ctx, "job")
 
-				Expect(err).To(MatchError(ErrJobNotFound))
+				Expect(err).To(MatchError(domain.ErrJobNotFound))
 			})
 		})
 	})
 
 })
 
-type FakeRepository struct {
-	job                Job
+type fakeRepository struct {
+	job                domain.Job
 	findErr            error
 	findCalls          int
 	completeErr        error
@@ -159,26 +162,26 @@ type FakeRepository struct {
 	completeClaimCalls int
 }
 
-func (f *FakeRepository) Find(ctx context.Context, id string) (Job, error) {
+func (f *fakeRepository) Find(ctx context.Context, id string) (domain.Job, error) {
 	f.findCalls++
 	return f.job, f.findErr
 }
 
-func (f *FakeRepository) Complete(ctx context.Context, id string) error {
+func (f *fakeRepository) Complete(ctx context.Context, id string) error {
 	f.completeCalls++
 	return f.completeErr
 }
 
-func (f *FakeRepository) Add(ctx context.Context, id string, title string) error {
+func (f *fakeRepository) Add(ctx context.Context, id string, title string) error {
 	return nil
 }
 
-func (f *FakeRepository) Claim(ctx context.Context, id string, claimToken string, leaseDuration time.Duration) (bool, error) {
+func (f *fakeRepository) Claim(ctx context.Context, id string, claimToken string, leaseDuration time.Duration) (bool, error) {
 	f.claimCalls++
 	return f.claimOK, f.claimErr
 }
 
-func (f *FakeRepository) CompleteClaim(ctx context.Context, id string, claimToken string) (bool, error) {
+func (f *fakeRepository) CompleteClaim(ctx context.Context, id string, claimToken string) (bool, error) {
 	f.completeClaimCalls++
 	return f.completeClaimOK, f.completeClaimErr
 }

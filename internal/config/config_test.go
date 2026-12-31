@@ -1,4 +1,4 @@
-package main
+package config
 
 import (
 	"os"
@@ -26,7 +26,7 @@ var _ = Describe("Config", func() {
 		DescribeTable("addition",
 			func(value string, expected time.Duration) {
 				Expect(os.Setenv("SHUTDOWN_TIMEOUT", value)).To(Succeed())
-				result := getDurationOrDefault("SHUTDOWN_TIMEOUT", 10*time.Second)
+				result := DurationOrDefault("SHUTDOWN_TIMEOUT", 10*time.Second)
 				Expect(result).To(Equal(expected))
 			},
 			Entry("valid seconds", "20s", 20*time.Second),
@@ -38,7 +38,7 @@ var _ = Describe("Config", func() {
 		)
 		It("returns fallback when the environment variable is missing", func() {
 			Expect(os.Unsetenv("SHUTDOWN_TIMEOUT")).To(Succeed())
-			result := getDurationOrDefault("SHUTDOWN_TIMEOUT", 10*time.Second)
+			result := DurationOrDefault("SHUTDOWN_TIMEOUT", 10*time.Second)
 			Expect(result).To(Equal(10 * time.Second))
 		})
 	})
@@ -64,7 +64,7 @@ var _ = Describe("Config", func() {
 
 		When("Environment variable exists", func() {
 			It("return the port from parameter", func() {
-				port := getEnvOrDefault("HTTP_ADDR", ":8080")
+				port := EnvOrDefault("HTTP_ADDR", ":8080")
 				Expect(port).To(Equal(":9090"))
 
 			})
@@ -73,7 +73,7 @@ var _ = Describe("Config", func() {
 			It("return the default port", func() {
 				err := os.Unsetenv("HTTP_ADDR")
 				Expect(err).NotTo(HaveOccurred())
-				port := getEnvOrDefault("HTTP_ADDR", ":8080")
+				port := EnvOrDefault("HTTP_ADDR", ":8080")
 				Expect(port).To(Equal(":8080"))
 			})
 		})
@@ -81,7 +81,7 @@ var _ = Describe("Config", func() {
 			It("return return the default port", func() {
 				err := os.Setenv("HTTP_ADDR", "")
 				Expect(err).NotTo(HaveOccurred())
-				port := getEnvOrDefault("HTTP_ADDR", ":8080")
+				port := EnvOrDefault("HTTP_ADDR", ":8080")
 				Expect(port).To(Equal(":8080"))
 			})
 		})

@@ -1,51 +1,57 @@
-package main
+package postgres
 
 import (
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
-
 	"time"
+
+	"example.com/job-processing-service/internal/domain"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-type PostgresRepository struct {
+type Repository struct {
 	db *sql.DB
 }
 
-func (repo *PostgresRepository) Find(ctx context.Context, id string) (Job, error) {
+// New creates a repository using the caller-owned database connection pool.
+func New(db *sql.DB) *Repository {
+	return &Repository{db: db}
+}
+
+func (repo *Repository) Find(ctx context.Context, id string) (domain.Job, error) {
 	row := repo.db.QueryRowContext(
 		ctx,
 		"SELECT id, title, status FROM jobs WHERE id = $1",
 		id,
 	)
-	var job Job
+	var job domain.Job
 
 	err := row.Scan(&job.ID, &job.Title, &job.Status)
 
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return Job{}, ErrJobNotFound
+			return domain.Job{}, domain.ErrJobNotFound
 		}
-		return Job{}, fmt.Errorf("job id:%q %w", id, err)
+		return domain.Job{}, fmt.Errorf("job id:%q %w", id, err)
 	}
 	job.Tags = []string{}
 	return job, nil
 }
 
-func (repo *PostgresRepository) Add(ctx context.Context, id, title string) error {
+func (repo *Repository) Add(ctx context.Context, id, title string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 
 	if id == "" {
-		return ErrEmptyID
+		return domain.ErrEmptyID
 	}
 
 	if title == "" {
-		return ErrEmptyTitle
+		return domain.ErrEmptyTitle
 	}
 
 	_, err := repo.db.ExecContext(
@@ -61,7 +67,7 @@ func (repo *PostgresRepository) Add(ctx context.Context, id, title string) error
 		if errors.As(err, &pgErr) &&
 			pgErr.Code == "23505" &&
 			pgErr.ConstraintName == "jobs_pkey" {
-			return ErrDuplicateJob
+			return domain.ErrDuplicateJob
 		}
 
 		return fmt.Errorf("add job %q: %w", id, err)
@@ -70,13 +76,13 @@ func (repo *PostgresRepository) Add(ctx context.Context, id, title string) error
 	return nil
 }
 
-func (repo *PostgresRepository) Complete(ctx context.Context, id string) error {
+func (repo *Repository) Complete(ctx context.Context, id string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 
 	if id == "" {
-		return ErrEmptyID
+		return domain.ErrEmptyID
 	}
 
 	result, err := repo.db.ExecContext(
@@ -94,19 +100,19 @@ func (repo *PostgresRepository) Complete(ctx context.Context, id string) error {
 	}
 
 	if affected == 0 {
-		return ErrJobNotFound
+		return domain.ErrJobNotFound
 	}
 
 	return nil
 }
 
-func (repo *PostgresRepository) Claim(ctx context.Context, id string, claimToken string, leaseDuration time.Duration) (bool, error) {
+func (repo *Repository) Claim(ctx context.Context, id string, claimToken string, leaseDuration time.Duration) (bool, error) {
 	if claimToken == "" {
-		return false, ErrEmptyClaimToken
+		return false, domain.ErrEmptyClaimToken
 	}
 
 	if leaseDuration < time.Millisecond {
-		return false, ErrInvalidLeaseDuration
+		return false, domain.ErrInvalidLeaseDuration
 	}
 
 	if err := ctx.Err(); err != nil {
@@ -114,7 +120,7 @@ func (repo *PostgresRepository) Claim(ctx context.Context, id string, claimToken
 	}
 
 	if id == "" {
-		return false, ErrEmptyID
+		return false, domain.ErrEmptyID
 	}
 
 	result, err := repo.db.ExecContext(
@@ -147,9 +153,9 @@ func (repo *PostgresRepository) Claim(ctx context.Context, id string, claimToken
 	return affected == 1, nil
 }
 
-func (repo *PostgresRepository) CompleteClaim(ctx context.Context, id string, claimToken string) (bool, error) {
+func (repo *Repository) CompleteClaim(ctx context.Context, id string, claimToken string) (bool, error) {
 	if claimToken == "" {
-		return false, ErrEmptyClaimToken
+		return false, domain.ErrEmptyClaimToken
 	}
 
 	if err := ctx.Err(); err != nil {
@@ -157,7 +163,7 @@ func (repo *PostgresRepository) CompleteClaim(ctx context.Context, id string, cl
 	}
 
 	if id == "" {
-		return false, ErrEmptyID
+		return false, domain.ErrEmptyID
 	}
 
 	result, err := repo.db.ExecContext(

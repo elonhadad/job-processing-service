@@ -1,4 +1,4 @@
-package main
+package postgres
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 	"os"
 	"time"
 
+	_ "github.com/jackc/pgx/v5/stdlib"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -27,7 +28,7 @@ var _ = Describe("PostgresRepository Integration", func() {
 
 		Expect(db.PingContext(ctx)).To(Succeed())
 
-		repo := &PostgresRepository{db: db}
+		repo := New(db)
 
 		jobID := fmt.Sprintf("claim-test-%d", time.Now().UnixNano())
 		Expect(repo.Add(ctx, jobID, "Concurrent claim test")).To(Succeed())
@@ -69,7 +70,7 @@ var _ = Describe("PostgresRepository Integration", func() {
 
 		Expect(db.PingContext(ctx)).To(Succeed())
 
-		repo := &PostgresRepository{db: db}
+		repo := New(db)
 
 		jobID := fmt.Sprintf("reclaim-test-%d", time.Now().UnixNano())
 		Expect(repo.Add(ctx, jobID, "Reclaim test")).To(Succeed())

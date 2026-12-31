@@ -1,4 +1,4 @@
-package main
+package httptransport
 
 import (
 	"context"
@@ -8,13 +8,17 @@ import (
 	"io"
 	"net/http"
 	"time"
+
+	"example.com/job-processing-service/internal/domain"
+	"example.com/job-processing-service/internal/service"
 )
 
 type DatabasePinger interface {
 	PingContext(ctx context.Context) error
 }
 
-func newRouter(processor *JobProcessor, pinger DatabasePinger) http.Handler {
+// NewRouter wires job and health endpoints to the injected dependencies.
+func NewRouter(processor *service.JobProcessor, pinger DatabasePinger) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", healthHandler)
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
@@ -33,7 +37,7 @@ func newRouter(processor *JobProcessor, pinger DatabasePinger) http.Handler {
 	return mux
 }
 
-func updateJobHandler(w http.ResponseWriter, r *http.Request, processor *JobProcessor) {
+func updateJobHandler(w http.ResponseWriter, r *http.Request, processor *service.JobProcessor) {
 
 	data, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -41,7 +45,7 @@ func updateJobHandler(w http.ResponseWriter, r *http.Request, processor *JobProc
 		return
 	}
 
-	var request UpdateJobRequest
+	var request updateJobRequest
 
 	err = json.Unmarshal(data, &request)
 	if err != nil || request.Status != "done" {
@@ -52,7 +56,7 @@ func updateJobHandler(w http.ResponseWriter, r *http.Request, processor *JobProc
 	err = processor.Process(r.Context(), r.PathValue("id"))
 
 	if err != nil {
-		if errors.Is(err, ErrJobNotFound) {
+		if errors.Is(err, domain.ErrJobNotFound) {
 			http.Error(w, "job not found", http.StatusNotFound)
 			return
 		}
@@ -62,14 +66,14 @@ func updateJobHandler(w http.ResponseWriter, r *http.Request, processor *JobProc
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func createJobHandler(w http.ResponseWriter, r *http.Request, p *JobProcessor) {
+func createJobHandler(w http.ResponseWriter, r *http.Request, p *service.JobProcessor) {
 	data, err := io.ReadAll(r.Body)
 	if err != nil {
 		http.Error(w, "cannot read the body", http.StatusBadRequest)
 		return
 	}
 
-	var request CreateJobRequest
+	var request createJobRequest
 
 	err = json.Unmarshal(data, &request)
 	if err != nil {
@@ -79,12 +83,12 @@ func createJobHandler(w http.ResponseWriter, r *http.Request, p *JobProcessor) {
 	err = p.CreateJob(r.Context(), request.ID, request.Title)
 
 	if err != nil {
-		if errors.Is(err, ErrEmptyID) || errors.Is(err, ErrEmptyTitle) {
+		if errors.Is(err, domain.ErrEmptyID) || errors.Is(err, domain.ErrEmptyTitle) {
 			http.Error(w, "invalid job data", http.StatusBadRequest)
 			return
 		}
 
-		if errors.Is(err, ErrDuplicateJob) {
+		if errors.Is(err, domain.ErrDuplicateJob) {
 			http.Error(w, "job already exists", http.StatusConflict)
 			return
 		}
@@ -96,12 +100,12 @@ func createJobHandler(w http.ResponseWriter, r *http.Request, p *JobProcessor) {
 	w.WriteHeader(http.StatusCreated)
 }
 
-func jobHandler(w http.ResponseWriter, r *http.Request, processor *JobProcessor) {
+func jobHandler(w http.ResponseWriter, r *http.Request, processor *service.JobProcessor) {
 	id := r.PathValue("id")
 
 	job, err := processor.GetJob(r.Context(), id)
 	if err != nil {
-		if errors.Is(err, ErrJobNotFound) {
+		if errors.Is(err, domain.ErrJobNotFound) {
 			http.Error(w, "job not found", http.StatusNotFound)
 			return
 		}

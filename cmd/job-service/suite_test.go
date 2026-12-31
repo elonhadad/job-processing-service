@@ -7,7 +7,7 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-func TestJobStore(t *testing.T) {
+func TestJobService(t *testing.T) {
 	RegisterFailHandler(Fail)
-	RunSpecs(t, "Job Processing Service Suite")
+	RunSpecs(t, "JobService Suite")
 }

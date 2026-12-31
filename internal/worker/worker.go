@@ -1,4 +1,4 @@
-package main
+package worker
 
 import (
 	"context"
@@ -27,7 +27,8 @@ func runWorker(ctx context.Context, jobs <-chan string, runner JobRunner) error 
 	}
 }
 
-func runWorkerPool(ctx context.Context, jobs <-chan string, runner JobRunner, workerCount int) error {
+// RunPool processes jobs concurrently and cancels the pool when a worker fails.
+func RunPool(ctx context.Context, jobs <-chan string, runner JobRunner, workerCount int) error {
 	if workerCount < 1 {
 		return fmt.Errorf("invalid worker count")
 	}

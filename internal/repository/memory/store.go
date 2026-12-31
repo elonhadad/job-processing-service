@@ -1,84 +1,76 @@
-package main
+package memory
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"sync"
 	"time"
+
+	"example.com/job-processing-service/internal/domain"
 )
 
-const (
-	StatusPending    = "pending"
-	StatusProcessing = "processing"
-	StatusDone       = "done"
-)
-
-var (
-	ErrEmptyID              = errors.New("Job ID is required")
-	ErrEmptyTitle           = errors.New("Job Title is required")
-	ErrDuplicateJob         = errors.New("Job already exist")
-	ErrJobNotFound          = errors.New("Job not found")
-	ErrCannotComplete       = errors.New("Job status cannot complete")
-	ErrEmptyClaimToken      = errors.New("Claim token is required")
-	ErrInvalidLeaseDuration = errors.New("Invalid lease duration")
-	ErrUnrecognizedStatus   = errors.New("Invalid status")
-)
-
-type JobStore struct {
-	mu   sync.Mutex
-	jobs map[string]*Job
+// storedJob keeps lease ownership private to the repository.
+type storedJob struct {
+	domain.Job
+	claimToken     string
+	leaseExpiresAt time.Time
 }
 
-func NewJobStore() *JobStore {
-	return &JobStore{
-		jobs: make(map[string]*Job),
+type Store struct {
+	mu   sync.Mutex
+	jobs map[string]*storedJob
+}
+
+// New creates an empty in-memory job store.
+func New() *Store {
+	return &Store{
+		jobs: make(map[string]*storedJob),
 	}
 }
 
-func (s *JobStore) Add(ctx context.Context, id string, title string) error {
+func (s *Store) Add(ctx context.Context, id string, title string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 
 	if id == "" {
-		return ErrEmptyID
+		return domain.ErrEmptyID
 	}
 
 	if title == "" {
-		return ErrEmptyTitle
+		return domain.ErrEmptyTitle
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, exist := s.jobs[id]; exist {
-		return fmt.Errorf("job %v: %w", id, ErrDuplicateJob)
+		return fmt.Errorf("job %v: %w", id, domain.ErrDuplicateJob)
 	}
 
-	job := &Job{ID: id, Title: title, Status: StatusPending}
+	job := &storedJob{Job: domain.Job{ID: id, Title: title, Status: domain.StatusPending}}
 	s.jobs[id] = job
 	return nil
 }
 
-func (s *JobStore) Find(ctx context.Context, id string) (Job, error) {
+func (s *Store) Find(ctx context.Context, id string) (domain.Job, error) {
 	if err := ctx.Err(); err != nil {
-		return Job{}, err
+		return domain.Job{}, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if job, ok := s.jobs[id]; ok {
 		copiedTags := make([]string, len(job.Tags))
 		copy(copiedTags, job.Tags)
-		copiedJob := *job
+		copiedJob := job.Job
 		copiedJob.Tags = copiedTags
 
 		return copiedJob, nil
 	}
-	return Job{}, ErrJobNotFound
+	return domain.Job{}, domain.ErrJobNotFound
 }
 
-func (s *JobStore) Complete(ctx context.Context, id string) error {
+func (s *Store) Complete(ctx context.Context, id string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -87,25 +79,25 @@ func (s *JobStore) Complete(ctx context.Context, id string) error {
 	defer s.mu.Unlock()
 
 	if !exists {
-		return ErrJobNotFound
+		return domain.ErrJobNotFound
 	}
 
-	if job.Status != StatusPending && job.Status != StatusDone {
-		return ErrUnrecognizedStatus
+	if job.Status != domain.StatusPending && job.Status != domain.StatusDone {
+		return domain.ErrUnrecognizedStatus
 	}
 
-	job.Status = StatusDone
+	job.Status = domain.StatusDone
 
 	return nil
 }
 
-func (s *JobStore) Claim(ctx context.Context, id string, claimToken string, leaseDuration time.Duration) (bool, error) {
+func (s *Store) Claim(ctx context.Context, id string, claimToken string, leaseDuration time.Duration) (bool, error) {
 	if claimToken == "" {
-		return false, ErrEmptyClaimToken
+		return false, domain.ErrEmptyClaimToken
 	}
 
 	if leaseDuration < time.Millisecond {
-		return false, ErrInvalidLeaseDuration
+		return false, domain.ErrInvalidLeaseDuration
 	}
 
 	if err := ctx.Err(); err != nil {
@@ -113,7 +105,7 @@ func (s *JobStore) Claim(ctx context.Context, id string, claimToken string, leas
 	}
 
 	if id == "" {
-		return false, ErrEmptyID
+		return false, domain.ErrEmptyID
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -122,15 +114,15 @@ func (s *JobStore) Claim(ctx context.Context, id string, claimToken string, leas
 		now := time.Now()
 		expiresAt := now.Add(leaseDuration)
 
-		isPending := job.Status == StatusPending
+		isPending := job.Status == domain.StatusPending
 
-		isExpired := job.Status == StatusProcessing &&
+		isExpired := job.Status == domain.StatusProcessing &&
 			!job.leaseExpiresAt.IsZero() &&
 			!job.leaseExpiresAt.After(now)
 
 		if isPending || isExpired {
 			job.claimToken = claimToken
-			job.Status = StatusProcessing
+			job.Status = domain.StatusProcessing
 			job.leaseExpiresAt = expiresAt
 			return true, nil
 
@@ -140,9 +132,9 @@ func (s *JobStore) Claim(ctx context.Context, id string, claimToken string, leas
 	return false, nil
 }
 
-func (s *JobStore) CompleteClaim(ctx context.Context, id string, claimToken string) (bool, error) {
+func (s *Store) CompleteClaim(ctx context.Context, id string, claimToken string) (bool, error) {
 	if claimToken == "" {
-		return false, ErrEmptyClaimToken
+		return false, domain.ErrEmptyClaimToken
 	}
 
 	if err := ctx.Err(); err != nil {
@@ -150,7 +142,7 @@ func (s *JobStore) CompleteClaim(ctx context.Context, id string, claimToken stri
 	}
 
 	if id == "" {
-		return false, ErrEmptyID
+		return false, domain.ErrEmptyID
 	}
 
 	s.mu.Lock()
@@ -161,7 +153,7 @@ func (s *JobStore) CompleteClaim(ctx context.Context, id string, claimToken stri
 		return false, nil
 	}
 
-	if job.Status != StatusProcessing {
+	if job.Status != domain.StatusProcessing {
 		return false, nil
 	}
 
@@ -173,14 +165,14 @@ func (s *JobStore) CompleteClaim(ctx context.Context, id string, claimToken stri
 		return false, nil
 	}
 
-	job.Status = StatusDone
+	job.Status = domain.StatusDone
 	job.claimToken = ""
 	job.leaseExpiresAt = time.Time{}
 
 	return true, nil
 }
 
-func (s *JobStore) AddFromFile(id, path string) error {
+func (s *Store) AddFromFile(id, path string) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return fmt.Errorf("file in %q: %w", path, err)
@@ -201,7 +193,7 @@ func (s *JobStore) AddFromFile(id, path string) error {
 	return nil
 }
 
-func (s *JobStore) MostCommonTag() (string, int, bool) {
+func (s *Store) MostCommonTag() (string, int, bool) {
 	count := make(map[string]int)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -232,13 +224,13 @@ func (s *JobStore) MostCommonTag() (string, int, bool) {
 	return mosttag, mostcommon, true
 }
 
-func (s *JobStore) SetTags(id string, tags []string) error {
+func (s *Store) SetTags(id string, tags []string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	job, exists := s.jobs[id]
 
 	if !exists {
-		return ErrJobNotFound
+		return domain.ErrJobNotFound
 	}
 
 	tagsCopy := make([]string, len(tags))

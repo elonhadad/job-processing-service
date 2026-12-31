@@ -1,8 +1,10 @@
-package main
+package worker
 
 import (
 	"context"
 	"sync"
+
+	"example.com/job-processing-service/internal/domain"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -37,7 +39,7 @@ var _ = Describe("Worker", func() {
 
 	It("stops when processing a job fails", func() {
 		fakeRunner := fakeJobRunner{
-			err: ErrCannotComplete,
+			err: domain.ErrCannotComplete,
 		}
 
 		jobs := make(chan string, 3)
@@ -51,7 +53,7 @@ var _ = Describe("Worker", func() {
 			[]string{"job-1"},
 		))
 		Expect(err).To(HaveOccurred())
-		Expect(err).To(Equal(ErrCannotComplete))
+		Expect(err).To(Equal(domain.ErrCannotComplete))
 
 	})
 
@@ -66,7 +68,7 @@ var _ = Describe("Worker", func() {
 		jobs <- "job-5"
 
 		close(jobs)
-		err := runWorkerPool(context.Background(), jobs, &fakeRunner, 3)
+		err := RunPool(context.Background(), jobs, &fakeRunner, 3)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(fakeRunner.processedIDs).To(ConsistOf(
 			"job-1",
@@ -81,7 +83,7 @@ var _ = Describe("Worker", func() {
 	It("rejects an invalid worker count", func() {
 		fakeRunner := fakeJobRunner{}
 		jobs := make(chan string, 3)
-		err := runWorkerPool(context.Background(), jobs, &fakeRunner, 0)
+		err := RunPool(context.Background(), jobs, &fakeRunner, 0)
 		Expect(err).To(HaveOccurred())
 		Expect(err).To(MatchError("invalid worker count"))
 	})
