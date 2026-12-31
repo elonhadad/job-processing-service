@@ -1,32 +1,35 @@
-package main
+package httptransport
 
 import (
 	"context"
 	"encoding/json"
-
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
-
 	"errors"
 	"net/http"
 	"net/http/httptest"
+
+	"example.com/job-processing-service/internal/domain"
+	"example.com/job-processing-service/internal/repository/memory"
+	"example.com/job-processing-service/internal/service"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 )
 
 var _ = Describe("http Handler", func() {
-	var processor *JobProcessor
+	var processor *service.JobProcessor
 	var fakePinger *fakeDatabasePinger
 
 	BeforeEach(func() {
-		store := NewJobStore()
+		store := memory.New()
 		Expect(store.Add(context.Background(), "job-1", "hello for first job")).To(Succeed())
-		processor = NewJobProcessor(store)
+		processor = service.NewJobProcessor(store)
 		fakePinger = &fakeDatabasePinger{}
 	})
 
 	Describe("GET /health", func() {
 		When("a GET request is received", func() {
 			It("returns status 200 and OK body", func() {
-				router := newRouter(processor, fakePinger)
+				router := NewRouter(processor, fakePinger)
 
 				request := httptest.NewRequest(http.MethodGet, "/health", nil)
 				recorder := httptest.NewRecorder()
@@ -40,27 +43,27 @@ var _ = Describe("http Handler", func() {
 	Describe("GET /jobs/{id}", func() {
 		When("a GET request is received", func() {
 			It("returns status 200 and job as JSON", func() {
-				router := newRouter(processor, fakePinger)
+				router := NewRouter(processor, fakePinger)
 
 				request := httptest.NewRequest(http.MethodGet, "/jobs/job-1", nil)
 				recorder := httptest.NewRecorder()
 				router.ServeHTTP(recorder, request)
 				Expect(recorder.Code).To(Equal(http.StatusOK))
 				Expect(recorder.Header().Get("Content-Type")).To(Equal("application/json"))
-				expected := Job{
+				expected := domain.Job{
 					ID:     "job-1",
 					Title:  "hello for first job",
-					Status: StatusPending,
+					Status: domain.StatusPending,
 					Tags:   []string{},
 				}
 
-				var actual Job
+				var actual domain.Job
 				Expect(json.Unmarshal(recorder.Body.Bytes(), &actual)).To(Succeed())
 				Expect(actual).To(Equal(expected))
 
 			})
 			It("returns status 404 for job not found", func() {
-				router := newRouter(processor, fakePinger)
+				router := NewRouter(processor, fakePinger)
 
 				request := httptest.NewRequest(http.MethodGet, "/jobs/job-2", nil)
 				recorder := httptest.NewRecorder()
@@ -73,7 +76,7 @@ var _ = Describe("http Handler", func() {
 	Describe("POST /health", func() {
 		When("a POST request is received", func() {
 			It("returns status 405 Method not allowed", func() {
-				router := newRouter(processor, fakePinger)
+				router := NewRouter(processor, fakePinger)
 
 				request := httptest.NewRequest(http.MethodPost, "/health", nil)
 				recorder := httptest.NewRecorder()
@@ -86,7 +89,7 @@ var _ = Describe("http Handler", func() {
 	Describe("GET /readyz", func() {
 		When("the database is reachable", func() {
 			It("returns status 200 and OK body", func() {
-				router := newRouter(processor, fakePinger)
+				router := NewRouter(processor, fakePinger)
 
 				request := httptest.NewRequest(http.MethodGet, "/readyz", nil)
 				recorder := httptest.NewRecorder()
@@ -99,7 +102,7 @@ var _ = Describe("http Handler", func() {
 
 		When("the database is not reachable", func() {
 			It("returns status 503 Service Unavailable", func() {
-				router := newRouter(processor, &fakeDatabasePinger{err: errors.New("db error")})
+				router := NewRouter(processor, &fakeDatabasePinger{err: errors.New("db error")})
 
 				request := httptest.NewRequest(http.MethodGet, "/readyz", nil)
 				recorder := httptest.NewRecorder()
@@ -111,7 +114,7 @@ var _ = Describe("http Handler", func() {
 		})
 		When("the database does not respond", func() {
 			It("returns status 503 when the deadline is exceeded", func() {
-				router := newRouter(processor, &slowDatabasePinger{})
+				router := NewRouter(processor, &slowDatabasePinger{})
 
 				request := httptest.NewRequest(http.MethodGet, "/readyz", nil)
 				recorder := httptest.NewRecorder()

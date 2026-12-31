@@ -7,7 +7,7 @@ RUN go mod download
 
 COPY . .
 
-RUN CGO_ENABLED=0 GOOS=linux go build -o /job-service .
+RUN CGO_ENABLED=0 GOOS=linux go build -o /job-service ./cmd/job-service
 
 FROM alpine:3.24
 
